@@ -4065,11 +4065,22 @@ fn track_code_range(
 /// Owner tag in [SharedCode::ranges] for blocks living in the shared kernel cache.
 const KERNEL_OWNER: u8 = u8::MAX;
 
+/// High-half walk controls that identify a shared kernel translation regime.
+type HighRegime = (u64, u64, u64, u64);
+
+fn high_regime(r: &Regime) -> HighRegime {
+    (r.sctlr & !SCTLR_RUNTIME_BITS, r.tcr, r.mair, r.ttbr1)
+}
+
 /// Mutable half of [KernelShared], locked only on kernel compile misses, regime transitions,
 /// invalidation, or cache recycle — never during kernel JIT execution.
 struct KernelState {
     cache: Cache,
     cpu: VcpuJit,
+    /// Each vCPU's last observed high-half regime, so the shared kernel set can follow
+    /// regime transitions (early boot -> final kernel SCTLR/TCR/TTBR1) once no other vCPU
+    /// is still using the old regime (mirroring [SystemJit::select_kernel]).
+    vcpu_high: Vec<Option<HighRegime>>,
 }
 
 /// Shared high-half (kernel) translator and code cache for [ThreadedJit].
@@ -4231,6 +4242,7 @@ impl ThreadedJit {
                 inner: Mutex::new(KernelState {
                     cache: kernel_cache,
                     cpu: kernel_cpu,
+                    vcpu_high: alloc::vec![None; cpu_count as usize],
                 }),
                 params,
                 epoch: AtomicU64::new(0),
@@ -4404,7 +4416,7 @@ impl ThreadedJit {
             if !victims.is_empty() {
                 victims.sort_unstable();
                 victims.dedup();
-                let KernelState { cache, cpu } = &mut *k;
+                let KernelState { cache, cpu, .. } = &mut *k;
                 cpu.drop_blocks(Some(cache), &victims);
                 let new_epoch = kernel.epoch.fetch_add(1, Ordering::Release) + 1;
                 for shard in &mut guards {
@@ -4683,7 +4695,7 @@ impl ThreadedJit {
                         .map(|(&pc, _)| pc)
                         .collect();
                     if !victims.is_empty() {
-                        let KernelState { cache, cpu } = &mut *k;
+                        let KernelState { cache, cpu, .. } = &mut *k;
                         cpu.drop_blocks(Some(cache), &victims);
                         kernel.epoch.fetch_add(1, Ordering::Release);
                     }
@@ -5035,6 +5047,7 @@ impl ThreadedJit {
     #[allow(clippy::too_many_arguments)]
     fn resolve_kernel_block(
         &self,
+        index: usize,
         kernel: &KernelShared,
         shard: &mut Shard,
         regime: Regime,
@@ -5048,25 +5061,35 @@ impl ThreadedJit {
         // Err(true) => OutOfSpace, caller must drop shard and call recycle_kernel()
         // Err(false) => denied / translation failure -> Fallback
         let mut k = kernel.inner.lock().unwrap();
-        let high = |r: &Regime| (r.sctlr & !SCTLR_RUNTIME_BITS, r.tcr, r.mair, r.ttbr1);
+        let wanted = high_regime(&regime);
+        k.vcpu_high[index] = Some(wanted);
         let matches = match k.cpu.regime {
             None => {
                 k.cpu.regime = Some(regime);
                 true
             }
-            Some(current) if high(&current) == high(&regime) => true,
-            Some(current) if (regime.sctlr & 1) != 0 && (current.sctlr & 1) == 0 => {
-                let KernelState { cache, cpu } = &mut *k;
-                observe_shard_regime(cpu, regime, Some(cache));
-                let new_epoch = kernel.epoch.fetch_add(1, Ordering::Release) + 1;
-                shard.kernel_fast.fill(None);
-                if let Some(r) = shard.kernel_runner.as_mut() {
-                    r.flush(new_epoch);
+            Some(current) if high_regime(&current) == wanted => true,
+            Some(current) => {
+                let old = high_regime(&current);
+                let others_using_old = k
+                    .vcpu_high
+                    .iter()
+                    .enumerate()
+                    .any(|(i, h)| i != index && *h == Some(old));
+                if !others_using_old || ((regime.sctlr & 1) != 0 && (current.sctlr & 1) == 0) {
+                    let KernelState { cache, cpu, .. } = &mut *k;
+                    observe_shard_regime(cpu, regime, Some(cache));
+                    let new_epoch = kernel.epoch.fetch_add(1, Ordering::Release) + 1;
+                    shard.kernel_fast.fill(None);
+                    if let Some(r) = shard.kernel_runner.as_mut() {
+                        r.flush(new_epoch);
+                    }
+                    shard.kernel_epoch = new_epoch;
+                    true
+                } else {
+                    false
                 }
-                shard.kernel_epoch = new_epoch;
-                true
             }
-            Some(_) => false,
         };
         if !matches {
             shard.kernel_regime_ok = false;
@@ -5077,7 +5100,7 @@ impl ThreadedJit {
             k.cpu.revalidate = false;
             let content = core::mem::take(&mut k.cpu.recheck_code);
             let before = k.cpu.blocks.len();
-            let KernelState { cache, cpu } = &mut *k;
+            let KernelState { cache, cpu, .. } = &mut *k;
             cpu.revalidate(Some(cache), mem_state, system, LOW_HALF_END.., content);
             kernel.revalidate_pending.store(false, Ordering::Release);
             if k.cpu.blocks.len() != before {
@@ -5108,7 +5131,7 @@ impl ThreadedJit {
         mem_state.invalidate_fetch_cache();
         let (result, fresh) = {
             let view = SystemJitMemory::with_code(system, mem_state, CodeView::Shared(&self.code));
-            let KernelState { cache, cpu } = &mut *k;
+            let KernelState { cache, cpu, .. } = &mut *k;
             let res = cpu.t1.compile(cache, state, &view, pc, Persona::baseline());
             let fresh = cpu.t1.take_fresh_translated();
             (res, fresh)
@@ -5223,6 +5246,7 @@ impl ThreadedJit {
                 kernel_block = Some(hit);
             } else {
                 match self.resolve_kernel_block(
+                    index,
                     kernel,
                     &mut shard,
                     regime,
