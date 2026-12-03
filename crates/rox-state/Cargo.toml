@@ -1,0 +1,12 @@
+[package]
+name = "rox-state"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Guest architectural state shared by every rox execution tier"
+
+[lints]
+workspace = true
+
+[dependencies]
+rox-a64.workspace = true

@@ -1,0 +1,55 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+default-members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+description = "rox — Arm Over X86: a high-performance AArch64 emulator for x86-64 hosts"
+
+[workspace.dependencies]
+rox-a64 = { path = "crates/rox-a64" }
+rox-sem = { path = "crates/rox-sem" }
+rox-state = { path = "crates/rox-state" }
+rox-softfloat = { path = "crates/rox-softfloat" }
+rox-interp = { path = "crates/rox-interp" }
+rox-asm = { path = "crates/rox-asm" }
+rox-t1 = { path = "crates/rox-t1" }
+rox-aot = { path = "crates/rox-aot" }
+rox-ir = { path = "crates/rox-ir" }
+rox-t2 = { path = "crates/rox-t2" }
+rox-mem = { path = "crates/rox-mem" }
+rox-cache = { path = "crates/rox-cache" }
+rox-runtime = { path = "crates/rox-runtime" }
+rox-linux-user = { path = "crates/rox-linux-user" }
+rox-thunks = { path = "crates/rox-thunks" }
+rox-system = { path = "crates/rox-system" }
+rox-vmrt = { path = "crates/rox-vmrt" }
+rox-devices = { path = "crates/rox-devices" }
+rox-hv = { path = "crates/rox-hv" }
+rox-difftest = { path = "crates/rox-difftest" }
+rox-gdbstub = { path = "crates/rox-gdbstub" }
+clap = { version = "4.6", features = ["derive", "string"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+# `--cfg rox_tsan` is set by tools/tsan/tsan.sh (the ThreadSanitizer build).
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rox_tsan)'] }
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"
+
+[profile.dev]
+opt-level = 1          # interpreter/JIT unbearably slow at -O0
+
+[profile.dev.package."*"]
+opt-level = 3

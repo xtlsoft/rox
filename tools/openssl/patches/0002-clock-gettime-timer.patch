@@ -1,0 +1,35 @@
+--- a/apps/lib/apps.c
++++ b/apps/lib/apps.c
+@@ -2863,6 +2863,32 @@
+     return ret;
+ }
+ 
++#elif defined(__linux__)
++#include <time.h>
++
++/*
++ * rox: the guest has no times(2).  Use clock_gettime so that both
++ * -elapsed (CLOCK_MONOTONIC) and the default CPU-time mode work.
++ * This is the same quantity times()/getrusage() would report.
++ */
++double app_tminterval(int stop, int usertime)
++{
++    double ret = 0;
++    static struct timespec tmstart;
++    struct timespec now;
++
++    if (clock_gettime(usertime ? CLOCK_PROCESS_CPUTIME_ID : CLOCK_MONOTONIC,
++                      &now) != 0)
++        return 0;
++    if (stop == TM_START) {
++        tmstart = now;
++    } else {
++        ret = (now.tv_sec - tmstart.tv_sec)
++            + (now.tv_nsec - tmstart.tv_nsec) * 1e-9;
++    }
++    return ret;
++}
++
+ #elif defined(_SC_CLK_TCK) /* by means of unistd.h */
+ #include <sys/times.h>
+ 

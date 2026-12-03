@@ -1,0 +1,13 @@
+--- a/lib/tst_tmpdir.c
++++ b/lib/tst_tmpdir.c
+@@ -286,7 +286,9 @@
+ 		return;
+ 	}
+ 
+-	SAFE_CHOWN(NULL, TESTDIR, -1, getgid());
++	/* rox: no chown yet; the tmpdir ownership reset is not the test's subject. */
++	if (chown(TESTDIR, -1, getgid()) && errno != ENOSYS)
++		tst_brkm(TBROK | TERRNO, NULL, "chown(%s,-1,%d) failed", TESTDIR, getgid());
+ 
+ 	SAFE_CHMOD(NULL, TESTDIR, DIR_MODE);
+ 

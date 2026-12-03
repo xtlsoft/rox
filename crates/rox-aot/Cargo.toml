@@ -1,0 +1,18 @@
+[package]
+name = "rox-aot"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rox-a64.workspace = true
+rox-cache.workspace = true
+rox-t1.workspace = true
+
+[dev-dependencies]
+rox-interp.workspace = true
+rox-mem.workspace = true
+rox-state.workspace = true

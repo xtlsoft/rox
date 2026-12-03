@@ -1,0 +1,23 @@
+--- a/lib/tst_memutils.c
++++ b/lib/tst_memutils.c
+@@ -89,6 +89,10 @@
+ {
+ 	unsigned long long mem_available = 0;
+ 
++	/* rox: the linux-user /proc does not expose meminfo. */
++	if (access("/proc/meminfo", F_OK))
++		return 0;
++
+ 	if (FILE_LINES_SCANF("/proc/meminfo", "MemAvailable: %llu",
+ 		&mem_available)) {
+ 		mem_available = SAFE_READ_MEMINFO("MemFree:")
+@@ -102,6 +106,9 @@
+ {
+ 	unsigned long long swap_available = 0;
+ 
++	if (access("/proc/meminfo", F_OK))
++		return 0;
++
+ 	FILE_LINES_SCANF("/proc/meminfo", "SwapFree: %llu", &swap_available);
+ 
+ 	return swap_available;

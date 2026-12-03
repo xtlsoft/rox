@@ -1,0 +1,12 @@
+[package]
+name = "rox-gdbstub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "GDB remote serial protocol stub for rox (rox -g PORT)"
+
+[lints]
+workspace = true
+
+[dependencies]
+rox-state.workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "rox-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Compile the std-backed host platform, used by the command-line runner. Tests always get
+# it, so the default crate stays freestanding.
+std = []
+
+# The tier crates (rox-t1, rox-t2) join this list when tier-up lands in wave 2; wave 1
+# dispatches T0 only, so the runtime does not depend on the x86 encoder yet.
+[dependencies]
+rox-a64.workspace = true
+rox-state.workspace = true
+rox-interp.workspace = true
+rox-cache.workspace = true
+rox-mem.workspace = true

@@ -1,0 +1,17 @@
+# ThreadSanitizer suppressions for rox (tools/tsan/tsan.sh). One reason per entry.
+# docs/design/PARALLEL-THREADS.md §24 has the triage behind each.
+
+# Guest memory read or written by the interpreter and the syscall layer on the guest's behalf:
+# a race here is the guest's own (its atomics go through rox_mem::atomic, its plain accesses
+# through a memcpy), exactly as it would be in generated code, which TSAN cannot see at all.
+race:rox_mem::host::HostSpace::raw_copy_out
+race:rox_mem::host::HostSpace::raw_copy_in
+race:rox_mem::host::HostSpace::raw_store_shared
+race:rox_mem::atomic::
+
+# rox_t1::kick stores CpuState::interrupt and ::indirect_base atomically from another thread;
+# the owner also copies the whole CpuState non-atomically (thread records, clone, a resumed
+# call). A copy that loses or duplicates a kick is harmless by protocol: the dispatcher clears
+# the byte and re-reads every condition a kick announces before guest code runs again, and
+# arm_indirect_base re-arms the table on every entry.
+race:rox_t1::dispatch::kick

@@ -1,0 +1,21 @@
+[package]
+name = "rox-t1"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rox-a64.workspace = true
+rox-asm.workspace = true
+rox-state.workspace = true
+rox-mem.workspace = true
+rox-cache.workspace = true
+rox-thunks.workspace = true
+# The reference interpreter: the single-instruction helper template executes an instruction
+# through it (and every test still compares T1 against T0 with it).
+rox-interp.workspace = true
+
+[dev-dependencies]

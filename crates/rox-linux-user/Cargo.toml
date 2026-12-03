@@ -1,0 +1,15 @@
+[package]
+name = "rox-linux-user"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rox-a64.workspace = true
+rox-interp.workspace = true
+rox-state.workspace = true
+rox-mem.workspace = true
+rox-thunks.workspace = true

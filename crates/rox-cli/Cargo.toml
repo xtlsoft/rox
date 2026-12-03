@@ -1,0 +1,31 @@
+[package]
+name = "rox-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "rox_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rox"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+rox-a64.workspace = true
+rox-aot.workspace = true
+rox-cache.workspace = true
+rox-interp.workspace = true
+rox-linux-user.workspace = true
+rox-mem.workspace = true
+rox-state.workspace = true
+rox-t1.workspace = true
+rox-asm.workspace = true
+rox-t2.workspace = true
+rox-gdbstub.workspace = true
+rox-system.workspace = true
+clap.workspace = true

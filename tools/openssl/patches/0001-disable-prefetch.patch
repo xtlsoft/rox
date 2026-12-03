@@ -1,0 +1,11 @@
+--- a/crypto/hashtable/hashtable.c
++++ b/crypto/hashtable/hashtable.c
+@@ -79,7 +79,7 @@
+  * cache line it is advantageous, when supported to fetch the entire
+  * structure for faster lookups
+  */
+-#if defined(__GNUC__) || defined(__CLANG__)
++#if 0 /* rox: T0 does not decode PRFM (register offset) */
+ #define PREFETCH_NEIGHBORHOOD(x) __builtin_prefetch(x.entries)
+ #define PREFETCH(x) __builtin_prefetch(x)
+ #define ALIGN __attribute__((aligned(8)))

@@ -1,0 +1,141 @@
+# Real-app hotspots: where T1 / T2 lose time on the Alpine apps (main v21291)
+
+Method: `cargo build --release`, `ROX=target/release/rox tools/bench/apps.sh --engines native,t1,t2 --runs 3`
+(note: apps.sh defaults to target/debug, so ROX= is mandatory; the harness adds ~12 ms of
+`date`/pipe/sha256sum overhead to every row, so native CPU time is 140 / 190 / 170 ms for
+lua / sqlite / sh, not 153 / 203 / 186). No HW counters, so: a ptrace RIP sampler
+(`samp2.c`, 100 us period, ~1900 samples/run, user mode only; `sys` time is <= 20 ms in every run)
+joined with `ROX_T1_PERFMAP` block maps (`attr3.py`, `gfunc.py`, `term.py`, `showblk.py`, kept in
+`/home/ubuntu/repos/rox/target/prof-tools/`), `strace -c`, per-section Lua timers, `ROX_T1_COLD`,
+`ROX_AOT_DUMP/CACHE` A/B runs, and one temporary dispatcher-visit histogram (reverted).
+Percentages are estimates (+-3 points); sampling perturbs wall time but not the proportions much.
+
+## 1. Overview (median ms, apps.sh, includes the 12 ms harness overhead)
+
+| app | native | T1 | %nat | T2 | %nat | where the T1 gap goes (sampled share of T1 time) |
+|---|---|---|---|---|---|---|
+| xz | 225 | 364 | 62 | 305 | 74 | 95% translated code, 3% translation, 2% libc/host |
+| zstd | 42 | 58 | 72 | 56 | 75 | too short (startup + translation dominate, ~25 ms of 58) |
+| gzip | 121 | 131 | 92 | 133 | 91 | 94% translated code |
+| bzip2 | 312 | 498 | 63 | 500 | 62 | 97% translated code (two functions: sort + MTF/huffman) |
+| lua | 153 | 277 | 55 | 278 | 55 | 90% code, 6% translation, 3% host libc, startup 15 ms |
+| sqlite | 203 | 267 | 76 | 269 | 76 | 71% code, 15% translation, 9% host libc/syscalls, 2% T0, ~5% dispatcher |
+| sh | 186 | 278 | 67 | 258 | 72 | 96% code, 2.5% translation |
+
+Per-component split for the three requested apps (ms of the T1 run; "extra" = T1 minus native CPU):
+
+| component | lua (T1 277) | sqlite (T1 267) | sh (T1 278) |
+|---|---|---|---|
+| startup (rox init, ELF load, musl ld.so dyn-link; empty program = 15 / 14 / 10 ms vs native 3) | ~14 | ~11 | ~8 |
+| translation (blocks x ~5-9 us; 2109 / 4583 / 1061 blocks) | ~10 (part of startup) | ~25-40 | ~5 |
+| dispatcher round trips (`executed_blocks` 4.8k / 325k / 2k) | ~0 | ~15-20 (308k of them from one BLR site) | ~0 |
+| T0 cold steps (`cold_steps` 53k / 148k / 27k; threshold 4 visits) | ~3 | ~10-15 | ~3 |
+| syscalls / rox-linux-user (host syscalls: 590 / 4300 / 400) | <1 | ~5-8 (975 pread + 972 pwrite + 984 spurious FIONREAD ioctls + 730 mmap) | <1 |
+| helper calls / T0 fallbacks (`t0_steps` 0 / 51 / 0; only `dmb ish`, `mrs fpcr`) | 0 | ~0 | 0 |
+| translated code: native-equivalent work | 140 | ~190 | ~170 |
+| translated code: excess over native (code quality) | ~110 | ~0-10 (sqlite JIT'd code runs ~ native speed) | ~90 |
+
+So the three apps are two different problems:
+* lua and sh (and xz/bzip2): the gap is the quality of the translated code, concentrated in calls,
+  returns and PLT/indirect branches (this doc, causes 1, 2, 4) plus the known unhomed-GPR/flag costs.
+* sqlite: translated code is already ~native; the gap is rox runtime cost: translating a 1.6 MB
+  static binary, 148k T0 cold steps, and 308k dispatcher round trips (cause 3).
+
+Lua by section (os.clock inside the script, ms): native / T1 / T2 =
+fib(30) 28/45/47, table fill 8/16/15, **sort(400k) 96/170/167**, gmatch+format 10/18/20.
+The sort alone is 60% of the lua gap (74 of 124 ms); T2 changes nothing.
+
+## 2. Hottest guest code (T1, sampled)
+
+stripped binaries: only musl and liblua export names; the rest is by 4 KB region.
+
+* lua: liblua `lua_geti` 8.8%, `lua_compare` 5.1%, `lua_seti` 4.8%, `lua_type` 2.7%, `lua_settop` 2.0%
+  (all reached from `table.sort` through `bl X@plt`), ltablib sort code (liblua+0x2d000) 14%,
+  luaV_execute (liblua+0x7000..0xa000) ~20%, musl memcpy 1.8%. Terminator mix of the sampled
+  blocks: `bl` 15%, `br x17` (PLT thunk) 10%, `ret` 6.4%, `br x0` 4.8%, i.e. 37% of the time is in
+  blocks that end in a call / return / indirect jump. Static host-insns per guest-insn (weighted by
+  samples, includes the 1 entry-stub call per block): lua_geti 10.0, lua_settop 12.5, lua_type 10.7,
+  lua_compare 6.4, lua_seti 7.7, PLT thunk 134 B for 4 guest insns (~30 host insns: adrp/ldr/add + 12-insn
+  hash lookup + `jmp rax`), average 6-8.
+* sqlite: sqlite3 +0x8a000 (VDBE / btree, 13%), +0xf6000 (10%, 10.4 host/guest), memcpy 1.8% (14 host/guest);
+  the rest is spread thin (hundreds of small functions). 29% of samples are outside translated code.
+* sh (busybox ash): ash eval/arith (busybox+0x5c000) 21%, +0x5b000 7.7%, musl strcspn 6.5%, musl malloc/free
+  region (+0x59000, +0x22000, +0x29000) ~11%, memset 1.6% at 18 host/guest (NEON `stp q`), 32% of the time is in musl.
+  host/guest 4.4-9.3 per region.
+* bzip2: two functions: +0xf000 82% (5.4 host/guest, the block sort), +0xe000 12% (2.5).
+* xz: 73% in one lzma match-finder/encoder region (+0x4f000), 17% in the next 4 KB; blocks are too long for
+  the 256-byte guest-length estimate, so no ratio.
+
+## 3. Ranked causes (estimated share of T1 time on the app named; fix; where)
+
+1. **Call / return / PLT machinery** - lua ~18% (about 50 ms of the 74 ms sort gap), sh ~8%, bzip2/xz 2-3%.
+   `bl` = x30 store + 6-insn shadow-stack push (depth load, cmp 0x40, store, lea, store) + host call (~14
+   insns vs 1); `ret` = x30 reload + depth/top compare + host ret (~11, preceded by flag packing);
+   a PLT call = `bl` + `adrp/ldr/add/br x17` thunk = full IndirectMap probe (shr, imul, and, 2 table loads,
+   cmp, test, `jmp rax`) ~ 12 insns and 2 dependent loads, executed ~45M times in `table.sort`
+   (liblua is not -Bsymbolic, so every `lua_*` call inside the library goes through its own PLT).
+   Fixes (crates/rox-t1/src/compiler.rs):
+   (a) `Op::BranchReg` (line ~9300) when the register came from `ldr xN,[got]` in the same block (PLT shape)
+   or any GOT slot already resolved at translation time (musl binds eagerly): emit
+   `cmp target, imm; jne slow; jmp <chained block>`, i.e. an inline cache with a direct chain; saves ~9 insns and
+   the table loads per PLT call. (b) fold the 4-insn PLT thunk into the caller's `bl` block (translate through
+   the thunk when the callee block is a single `adrp/ldr/add/br`). (c) `emit_paired_ret` / BL push: drop the
+   depth<=0 and `cmp 0x40` checks by guarding the shadow stack with a guard page / by sizing it to the
+   host stack; keep x30 in a host reg across the callee (see T1-HOTSPOTS.md fix 2).
+2. **Per-block unhomed GPR / flag traffic in short libc-style and API functions** - lua ~10-12%, sh ~15%, sqlite
+   (its 190 ms of code are already near native), bzip2 ~25-30% (two hot functions at 2.5-5.4 host/guest).
+   Same causes as docs/T1-HOTSPOTS.md (x5..x18, x21..x30 live in CpuState; `lahf;seto;mov word[rdi+0x108]` before every
+   exit; STP/LDP of unhomed pairs = 4 insns). `lua_geti`: 12 guest insns -> 120 host. Fix: value_cache (off by
+   default) for ALU temporaries; one `movups` for adjacent unhomed STP/LDP pairs; no flag pack on exits whose
+   successor is known flag-neutral (crates/rox-t1/src/compiler.rs `prepare_exit_flags`, `flags.rs`).
+3. **BLR returns always miss the shadow stack -> one dispatcher round trip per indirect call** - sqlite ~6-8% (15-20 ms);
+   anything that calls through function pointers (qsort comparators, sqlite mem methods, vtables).
+   `ROX_T1_FALLBACKS` + a temporary histogram showed 308,308 of sqlite's 325,651 dispatcher visits are the single
+   PC 0xc77ac, the instruction after `blr x3` (x3 = `sqlite3Config.m.xMalloc`, called per allocation). In
+   `Op::BranchLinkReg` (compiler.rs ~9306) the comment says a BLR "cannot be paired": it writes x30 but never pushes
+   the shadow stack, so the callee's `emit_paired_ret` finds depth==0 / a mismatched top and takes the slow exit,
+   which misses the IndirectMap and leaves translated code every time. Fix: BLR = push link, IndirectMap probe,
+   host `call rax`; on a miss, dispatcher entry with the link pushed (same protocol as `BranchLink`, so the return
+   hits the fast path). Also print `chain_hits/chain_misses/indirect_exits` in the `ROX_JIT_VERBOSE` line
+   (computed in `finish_stats` but absent from the printed JitStats), so this shows up without a debugger.
+4. **T2 never sees the steady state; and cannot cover call-heavy code** - affects T2 only (lua 0 gain, sqlite 0,
+   sh +5 points, xz +12). `ROX_T2_STATS`: `windows=1` in every app: the single 1M-entry profile window closes
+   during startup, `rearm_due(stats.translated)` never fires because the hot phases translate nothing new, so
+   the lua sort phase, the sqlite VDBE and the bzip2/gzip loops are never profiled (window_cover: lua 11%, sqlite 11%,
+   xz 3%, sh 44%; the >100% on bzip2/gzip is an estimator bug in `window_insns`). Promoted regions: 4 / 4 / 6;
+   blockers are BranchLink, Ret and BranchReg (tier.rs `default_planner` refuses anything with a call), and
+   `low-trip`/`no-back-edge` for the rest. Fix: re-arm the window on a timer / every N dispatcher exits (tier.rs
+   `Tier::rearm_due`, lib.rs ~1584) instead of only on new translations, and let the planner include
+   call+return pairs (inline small callee, e.g. the PLT thunk and lua_geti-sized leaf functions).
+5. **Translation + cold T0 stepping for large binaries** - sqlite ~12-15% (25-40 ms), lua ~4%, sh ~2%. 4583 blocks
+   at 5-9 us (`decode_block_into`, `FlagAnalysis::summary`, `DecodeCache::lookup`, `Compiler::emit_body` lead
+   the rox-side samples); 148k cold T0 steps (`T1_COLD_VISITS`=4). Measured: `ROX_T1_COLD=1` +18 ms (8290
+   blocks), =16 -10 ms on sqlite but +0..+15% on xz/bzip2/sh (noise-level, not a lever). The persistent cache is
+   no help today: **`ROX_AOT_CACHE` with a cache dumped from sqlite3 segfaults rox** (trivial `select 1;` too; libreadline and libncursesw
+   deferred images, 26 deferred blocks; reproduce: `ROX_AOT_DUMP=f` then `ROX_AOT_CACHE=f` with
+   `ROX_JIT=1 rox run sqlite3 :memory:`), and for lua importing 3797 blocks costs as much as translating 2109
+   (272 vs 270 ms; empty-lua 15.0 -> 13.5 ms): import is not cheaper than compile. Fix: crash in rox-aot deferred-image
+   publish (crates/rox-aot, lib.rs ~1660-1720); make import lazy per page rather than eager validation of every block.
+6. **Startup: ~10-15 ms fixed per process** (empty `lua -e ''` 15 ms, busybox true 7 ms, native 3 ms) - 5% of these
+   short apps, and the whole of zstd's gap. About 7 ms is rox init before the guest runs (4 GB + 8 MB reservations,
+   cache mapping, `/proc/sys/kernel/core_pattern` read, ld.so mapped twice), the rest is translating musl's
+   dynamic linker (~1000 blocks). Fix: lazy cache mapping, one ld.so map, warm shared-image cache for musl.
+7. **Spurious `ioctl(FIONREAD)` after every guest read/pread** - sqlite ~1% (984 extra syscalls, ~3 ms). `note_read_consumed`
+   (crates/rox-linux-user/src/syscall.rs ~3359) does `host::fionread` for every read even when no epoll fd exists.
+   Fix: return early when `fds` has no Epoll object (cheap check done before the ioctl). pread64/pwrite64 also copy
+   through a temporary Vec (`read_bytes`) - fine at 4 KB.
+8. **musl NEON mem*/str* at 10-18 host/guest** - sh ~2%, sqlite ~2% (memcpy 14, memset 18): vregs live in CpuState;
+   same fix as T1-HOTSPOTS.md item 4 (xmm-resident v-regs, `movq` for `fmov x,d`).
+
+Not causes (measured): syscalls/kernel time (sys <= 20 ms), mmap/munmap (sqlite 732/377 host calls vs 349/332 native,
+1 host call per guest call), SMC/page protections (`invalidations` 0 in lua/sqlite/sh T1; T2 86 blocks / 1 invalidation
+once at region install), atomics/exclusives (sqlite `dmb ish` -> 51 T0 steps total), T0 fallbacks (<= 51 steps),
+block-cache misses (translated blocks stay < 10k), cold-tier threshold (+-5% noise), PERFMAP overhead (273 vs 275 ms).
+
+## 4. Order of work (expected gain on the apps)
+
+1. BLR pairing (sqlite -6..8%, general win for function-pointer code): small, local to compiler.rs.
+2. PLT/GOT inline cache + thunk folding (lua -8..10%, sh -2%): small-medium.
+3. Fix `ROX_AOT_CACHE` sqlite crash, then make the cache cheaper than translation (sqlite -8..10%, startup -3 ms).
+4. T2 re-arming window + call-aware planner (lua/sqlite T2 from 0 to the xz-like +12 points).
+5. Remaining unhomed-GPR/flag work per T1-HOTSPOTS.md (lua/sh/bzip2 -10%).

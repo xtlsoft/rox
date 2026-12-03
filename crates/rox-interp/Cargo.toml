@@ -1,0 +1,18 @@
+[package]
+name = "rox-interp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rox-a64.workspace = true
+rox-sem.workspace = true
+rox-state.workspace = true
+rox-mem.workspace = true
+rox-softfloat.workspace = true
+
+[dev-dependencies]
+rox-linux-user.workspace = true

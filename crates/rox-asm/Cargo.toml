@@ -1,0 +1,19 @@
+[package]
+name = "rox-asm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+# Independent decoder used only by the tests: it cross-checks the encoder byte for byte.
+iced-x86 = { version = "1.22", default-features = false, features = [
+    "std",
+    "decoder",
+    "instr_info",
+    "intel",
+] }

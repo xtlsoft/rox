@@ -1,0 +1,25 @@
+# Thread guests looped by tools/soak/soak.py: crates/rox-cli/tests/guests/par/<source>.
+# name	source	args	modes	expected stdout (\n escaped)
+# The expected text is the one crates/rox-cli/tests/parallel_threads.rs and parallel_regions.rs
+# assert. modes "parallel": the cooperative scheduler is not expected to match (see the tests).
+sum	sum.c	4 50	both	threads=4 total=34948433a19ca421\n
+mutex_counter	mutex_counter.c		both	counter=800000 atomic=2400000\n
+condvar_queue	condvar_queue.c		both	total=72001800010000\n
+futex_pingpong	futex_pingpong.c		both	handoffs=20000,20000\n
+churn	churn.c		both	sum=1002000\n
+robust	robust.c		parallel	uncontended waiter: 0\nafter owner death: EOWNERDEAD\nrelock: 0\nafter child death: EOWNERDEAD\n
+kick	kick.c		parallel	read restart=0 prompt=1 outcome=ok\nfutex restart=0 prompt=1 outcome=ok\nnanosleep restart=0 prompt=1 outcome=ok\nepoll restart=0 prompt=1 outcome=ok\nread restart=1 prompt=1 outcome=ok\nfutex restart=1 prompt=1 outcome=ok\nnanosleep restart=1 prompt=1 outcome=ok\nepoll restart=1 prompt=1 outcome=ok\n
+kick_timed	kick_timed.c		both	futex result=ok full=1 bounded=1 pending=1\nnanosleep result=ok full=1 bounded=1 pending=1\n
+sigroute	sigroute.c		parallel	itimer fired=1\npthread_kill fired=1 on_worker=1\nkill fired=1 on_worker=1\nthread_id created=1 fired=1 on_target=1\nthread_id created=1 fired=1 on_target=1\ncpuclock have=1 worker_ran=1 sleeper_idle=1\n
+exec_blocked	exec_blocked.c		both	before exec\nafter exec: pid==tid 1 sum=10\n
+fork_hammer	fork_hammer.c		both	@fork_hammer
+fork_churn	fork_churn.c	60	parallel	60 of 60 children exited with their code, 15 ran a thread, churn 1\n
+exec_nonleader	exec_nonleader.c		both	child: pid kept 1, tid is the leader's 1, execer was not the leader 1, sum 10, pi mutex 1\nparent: reaped the child's pid 1, status 7\ntop: pid kept 1, tid is the leader's 1, execer was not the leader 1, sum 10, pi mutex 1\n
+spawn_threads	spawn_threads.c		both	48 of 48 children returned their code, siblings ran during a vfork 1\n
+sigchld	sigchld.c		both	handler ran 3 times, promptly 3, reaped 3\n
+cpu_itimers	cpu_itimers.c		parallel	prof while busy 1, getitimer 1, quiet while idle 1, old value 1, disarmed 1, none after 1, vtalrm once 1\n
+smc_regions	smc_regions.c	3 200	parallel	rounds=200 own=3980 bad=0 busy=1\n
+stop_regions	stop_regions.c	3 12	parallel	forks=12 faulted=1 own=d451799c9a2f5950 bad=0\n
+leave_regions	stop_regions.c	3 4 leave	parallel	forks=4 faulted=1 own=d451799c9a2f5950 bad=0\n
+exec_window	exec_window.c	40	parallel	every exec left a working image, pid is tid 1\n
+warmup	warmup.c	8 2	both	functions=4096 threads=8 bad=0 sum=2daccb32cbaad0f9\n

@@ -1,0 +1,82 @@
+--- a/apps/speed.c
++++ b/apps/speed.c
+@@ -31,6 +31,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <time.h>
+ #include <math.h>
+ #include "apps.h"
+ #include "progs.h"
+@@ -588,7 +589,40 @@
+ static char *sigs_algname[MAX_SIG_NUM] = { NULL };
+ static double sigs_results[MAX_SIG_NUM][3]; /* keygen, sign, verify */
+ 
+-#define COND(unused_cond) (run && count < (testmode ? 1 : INT_MAX))
++/*
++ * rox: some rox tiers do not deliver SIGALRM reliably, so the original
++ * alarm()-driven gate can overrun.  Keep the same 1 s window but enforce it
++ * from the loop with CLOCK_MONOTONIC.  The check runs once per 64 iterations,
++ * which is noise next to a cipher/digest operation.
++ */
++#define COND(unused_cond)     (run && count < (testmode ? 1 : INT_MAX)      && ((count & 63) != 0 || !bench_deadline_expired()))
++
++static double bench_deadline;
++
++static int bench_deadline_expired(void)
++{
++    struct timespec now;
++
++    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
++        return 0;
++    if (now.tv_sec + now.tv_nsec * 1e-9 >= bench_deadline) {
++        run = 0;
++        return 1;
++    }
++    return 0;
++}
++
++static void bench_start_window(int seconds)
++{
++    struct timespec now;
++
++    if (clock_gettime(CLOCK_MONOTONIC, &now) == 0)
++        bench_deadline = now.tv_sec + now.tv_nsec * 1e-9 + seconds;
++    else
++        bench_deadline = 0;
++    run = 1;
++}
++
+ #define COUNT(d) (count)
+ 
+ #define TAG_LEN 16 /* 16 bytes tag length works for all AEAD modes */
+@@ -4854,8 +4888,7 @@
+            : "Doing %s ops for %ds on %d size blocks: ",
+         s, tm, length);
+     (void)BIO_flush(bio_err);
+-    run = 1;
+-    alarm(tm);
++    bench_start_window(tm);
+ }
+ 
+ static void pkey_print_message(const char *str, const char *str2, unsigned int bits,
+@@ -4866,8 +4899,7 @@
+            : "Doing %u bits %s %s ops for %ds: ",
+         bits, str, str2, tm);
+     (void)BIO_flush(bio_err);
+-    run = 1;
+-    alarm(tm);
++    bench_start_window(tm);
+ }
+ 
+ static void kskey_print_message(const char *str, const char *str2, int tm)
+@@ -4877,8 +4909,7 @@
+            : "Doing %s %s ops for %ds: ",
+         str, str2, tm);
+     (void)BIO_flush(bio_err);
+-    run = 1;
+-    alarm(tm);
++    bench_start_window(tm);
+ }
+ 
+ static void print_result(int alg, int run_no, int count, double time_used)

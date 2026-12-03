@@ -1,0 +1,20 @@
+[package]
+name = "rox-system"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rox-a64.workspace = true
+rox-state.workspace = true
+rox-runtime.workspace = true
+rox-mem.workspace = true
+rox-hv.workspace = true
+rox-devices.workspace = true
+rox-interp.workspace = true
+# The opt-in system-mode T1 dispatcher (`ROX_SYSTEM_JIT=1`).
+rox-t1.workspace = true
+rox-cache.workspace = true
